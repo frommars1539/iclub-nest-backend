@@ -8,21 +8,36 @@ import {
   ADMIN_POSITION_NAME,
   CLUB_SETUP_STATUS_INITIAL,
 } from './club.constants';
+import { CLUB_SELECT, toClubResponse, type ClubResponse } from './club.mapper';
 import { provisionalTerm } from './club.rules';
 import type { CreateClubDto } from './dto/create-club.dto';
-
-const toDay = (date: Date) => date.toISOString().slice(0, 10);
 
 @Injectable()
 export class ClubsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** The club in the frontend's shape, or null when the id matches nothing. */
+  async findClub(
+    clubId: string,
+    now = new Date(),
+  ): Promise<ClubResponse | null> {
+    const row = await this.prisma.club.findUnique({
+      where: { id: clubId },
+      select: CLUB_SELECT,
+    });
+    return row ? toClubResponse(row, now) : null;
+  }
 
   /**
    * FR-001. Creates the club, its first member (the registrant), a
    * provisional term, the administrator office and the appointment, all in
    * one transaction: either everything exists or nothing does.
    */
-  async createClub(accountId: string, dto: CreateClubDto, now = new Date()) {
+  async createClub(
+    accountId: string,
+    dto: CreateClubDto,
+    now = new Date(),
+  ): Promise<ClubResponse> {
     const term = provisionalTerm(now);
 
     try {
@@ -101,31 +116,38 @@ export class ClubsService {
           },
         });
 
-        // Shaped like the frontend's `Club` type.
-        return {
-          id: club.id,
-          name: club.name,
-          shortCode: club.shortCode,
-          purpose: club.purpose,
-          foundingDate: club.foundingDate ? toDay(club.foundingDate) : null,
-          units: [],
-          positions: [
-            {
-              id: position.id,
-              name: position.name,
-              unitId: null,
-              requiredOffice: position.requiredOffice,
-              inVerifiedRoster: position.inVerifiedRoster,
-              accessLevel: position.accessLevel,
-            },
-          ],
-          term: {
-            name: termRow.name,
-            startDate: toDay(termRow.startDate),
-            endDate: toDay(termRow.endDate),
+        // Same shape as every other club response (the frontend's `Club`).
+        return toClubResponse(
+          {
+            id: club.id,
+            name: club.name,
+            shortCode: club.shortCode,
+            purpose: club.purpose,
+            foundingDate: club.foundingDate,
+            institution: club.institution,
+            membershipSource: club.membershipSource,
+            setupStatus: club.setupStatus,
+            units: [],
+            positions: [
+              {
+                id: position.id,
+                name: position.name,
+                unitId: position.unitId,
+                requiredOffice: position.requiredOffice,
+                inVerifiedRoster: position.inVerifiedRoster,
+                accessLevel: position.accessLevel,
+              },
+            ],
+            terms: [
+              {
+                name: termRow.name,
+                startDate: termRow.startDate,
+                endDate: termRow.endDate,
+              },
+            ],
           },
-          setupStatus: club.setupStatus,
-        };
+          now,
+        );
       });
     } catch (error) {
       // The only unique key this transaction can violate is the short code:

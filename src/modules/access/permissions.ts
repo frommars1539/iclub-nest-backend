@@ -14,7 +14,7 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
-const ACCESS_LEVELS = [
+export const ACCESS_LEVELS = [
   'administrator',
   'treasurer',
   'officeholder',
