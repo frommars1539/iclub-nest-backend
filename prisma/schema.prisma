@@ -96,7 +96,7 @@ model Club {
   purpose          String?
   foundingDate     DateTime?        @map("founding_date") @db.Date
   institution      String?
-  membershipSource MembershipSource @default(DERIVED) @map("membership_source")
+  membershipSource MembershipSource? @map("membership_source") // null until the setup wizard's membership step is saved
   setupStatus      String           @map("setup_status") // TODO: make an enum once the PRD values are known
   currency         String           @default("KES")
 
