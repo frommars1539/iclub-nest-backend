@@ -29,6 +29,10 @@ export function configureApp(app: NestExpressApplication) {
   app.use(requestId);
   app.use(helmet());
 
+  // Roster imports send up to 5000 rows as JSON: about 0.4 MB typically and
+  // about 2.2 MB at the field limits. Express's default is 100 kB.
+  app.useBodyParser('json', { limit: '3mb' });
+
   const origins = (config.get('CORS_ORIGINS', { infer: true }) ?? '')
     .split(',')
     .map((origin) => origin.trim())
