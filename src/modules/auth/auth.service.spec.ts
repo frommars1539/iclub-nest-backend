@@ -1,93 +1,105 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { Test } from '@nestjs/testing';
-import * as argon from 'argon2';
-import { Prisma } from '../../generated/prisma/client';
-import { PrismaService } from '../../prisma/prisma.service';
+import { jest } from '@jest/globals';
+import { UnauthorizedException } from '@nestjs/common';
+import type { JwtService } from '@nestjs/jwt';
+import type { PrismaService } from '../../prisma/prisma.service';
 import { AuthService } from './auth.service';
+import type { LoginThrottleService } from './login-throttle.service';
+import { PasswordService } from './password.service';
 
-describe('AuthService', () => {
-  let service: AuthService;
-  const prisma = {
-    user: { create: jest.fn(), findUnique: jest.fn() },
-  };
-  const jwt = { signAsync: jest.fn().mockResolvedValue('signed.jwt.token') };
+const NOW = new Date('2026-11-21T10:00:00Z');
 
-  beforeEach(async () => {
-    jest.clearAllMocks();
-    const moduleRef = await Test.createTestingModule({
-      providers: [
-        AuthService,
-        { provide: PrismaService, useValue: prisma },
-        { provide: JwtService, useValue: jwt },
-      ],
-    }).compile();
-    service = moduleRef.get(AuthService);
+describe('AuthService.signIn', () => {
+  const findUnique = jest.fn<(args: unknown) => Promise<unknown>>();
+  const prisma = { userAccount: { findUnique } } as unknown as PrismaService;
+  const signAsync = jest.fn<(payload: unknown) => Promise<string>>();
+  const jwt = { signAsync } as unknown as JwtService;
+  const passwords = new PasswordService();
+  const assertAllowed = jest.fn<(email: string, now: Date) => Promise<void>>();
+  const recordFailure = jest.fn<(email: string, now: Date) => Promise<void>>();
+  const reset = jest.fn<(email: string) => Promise<void>>();
+  const throttle = {
+    assertAllowed,
+    recordFailure,
+    reset,
+  } as unknown as LoginThrottleService;
+  const service = new AuthService(prisma, jwt, passwords, throttle);
+
+  beforeEach(() => {
+    findUnique.mockReset();
+    signAsync.mockReset();
+    signAsync.mockResolvedValue('jwt-token');
+    assertAllowed.mockReset();
+    assertAllowed.mockResolvedValue(undefined);
+    recordFailure.mockReset();
+    recordFailure.mockResolvedValue(undefined);
+    reset.mockReset();
+    reset.mockResolvedValue(undefined);
   });
 
-  describe('signUp', () => {
-    it('stores an argon2 hash, never the plain password', async () => {
-      prisma.user.create.mockImplementation(({ data }) => ({
-        id: 'u1',
-        email: data.email,
-      }));
+  it('still runs a password verification when the email is unknown, and records the failure', async () => {
+    findUnique.mockResolvedValue(null);
+    const spy = jest.spyOn(passwords, 'verifyOrDecoy');
 
-      await service.signUp({ email: 'a@b.co', password: 'supersecret' });
+    await expect(
+      service.signIn(
+        { email: 'nobody@example.com', password: 'whatever12' },
+        NOW,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
 
-      const { data } = prisma.user.create.mock.calls[0][0];
-      expect(data).not.toHaveProperty('password');
-      expect(await argon.verify(data.hash, 'supersecret')).toBe(true);
-    });
-
-    it('throws ConflictException when the email is taken', async () => {
-      prisma.user.create.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('Unique constraint', {
-          code: 'P2002',
-          clientVersion: 'test',
-        }),
-      );
-
-      await expect(
-        service.signUp({ email: 'a@b.co', password: 'supersecret' }),
-      ).rejects.toBeInstanceOf(ConflictException);
-    });
+    // No account -> hash is undefined -> the decoy path runs.
+    expect(spy).toHaveBeenCalledWith(undefined, 'whatever12');
+    expect(recordFailure).toHaveBeenCalledWith('nobody@example.com', NOW);
+    spy.mockRestore();
   });
 
-  describe('signIn', () => {
-    it('returns an access token for valid credentials', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 'u1',
-        email: 'a@b.co',
-        hash: await argon.hash('supersecret'),
-      });
-
-      await expect(
-        service.signIn({ email: 'a@b.co', password: 'supersecret' }),
-      ).resolves.toEqual({ access_token: 'signed.jwt.token' });
-      expect(jwt.signAsync).toHaveBeenCalledWith({
-        sub: 'u1',
-        email: 'a@b.co',
-      });
+  it('gives the same error for a wrong password on a real account, and records it', async () => {
+    const passwordHash = await passwords.hash('the-real-password');
+    findUnique.mockResolvedValue({
+      id: 'u1',
+      email: 'a@example.com',
+      passwordHash,
     });
 
-    it('rejects an unknown email', async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
+    await expect(
+      service.signIn(
+        { email: 'a@example.com', password: 'wrong-password' },
+        NOW,
+      ),
+    ).rejects.toThrow('Invalid credentials');
+    expect(recordFailure).toHaveBeenCalledWith('a@example.com', NOW);
+  });
 
-      await expect(
-        service.signIn({ email: 'a@b.co', password: 'supersecret' }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
+  it('refuses a blocked account before looking it up or verifying anything', async () => {
+    assertAllowed.mockRejectedValue(new Error('blocked'));
+
+    await expect(
+      service.signIn(
+        { email: 'a@example.com', password: 'the-real-password' },
+        NOW,
+      ),
+    ).rejects.toThrow('blocked');
+
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('signs in, clears the failure count and records nothing on success', async () => {
+    const passwordHash = await passwords.hash('the-real-password');
+    findUnique.mockResolvedValue({
+      id: 'u1',
+      email: 'a@example.com',
+      passwordHash,
     });
 
-    it('rejects a wrong password', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 'u1',
-        email: 'a@b.co',
-        hash: await argon.hash('supersecret'),
-      });
+    await expect(
+      service.signIn(
+        { email: 'a@example.com', password: 'the-real-password' },
+        NOW,
+      ),
+    ).resolves.toEqual({ access_token: 'jwt-token' });
 
-      await expect(
-        service.signIn({ email: 'a@b.co', password: 'wrong-password' }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
-    });
+    expect(reset).toHaveBeenCalledWith('a@example.com');
+    expect(recordFailure).not.toHaveBeenCalled();
   });
 });

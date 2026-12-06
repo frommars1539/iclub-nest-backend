@@ -4,11 +4,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import * as argon from 'argon2';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { publicUserSelect } from '../users/users.select';
 import { SignInDto, SignUpDto } from './dto';
+import { LoginThrottleService } from './login-throttle.service';
+import { PasswordService } from './password.service';
 import type { JwtPayload } from './strategies/jwt.strategy';
 
 @Injectable()
@@ -16,14 +17,20 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly passwords: PasswordService,
+    private readonly throttle: LoginThrottleService,
   ) {}
 
+  /**
+   * Creates a club-less account. The club (and the account's member) come
+   * from POST /clubs, or from accepting an invitation.
+   */
   async signUp({ password, ...profile }: SignUpDto) {
-    const hash = await argon.hash(password);
+    const passwordHash = await this.passwords.hash(password);
 
     try {
-      return await this.prisma.user.create({
-        data: { ...profile, hash },
+      return await this.prisma.userAccount.create({
+        data: { ...profile, passwordHash },
         select: publicUserSelect,
       });
     } catch (error) {
@@ -37,15 +44,29 @@ export class AuthService {
     }
   }
 
-  async signIn({ email, password }: SignInDto) {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+  async signIn({ email, password }: SignInDto, now = new Date()) {
+    // NFR-015: refuse before doing any work, even for the correct password.
+    await this.throttle.assertAllowed(email, now);
 
-    // Same error for unknown email and wrong password, to avoid account enumeration.
-    if (!user || !(await argon.verify(user.hash, password))) {
+    const account = await this.prisma.userAccount.findUnique({
+      where: { email },
+    });
+
+    // Always run a full Argon2 verification, even when the email is unknown
+    // (it checks a decoy hash), so response time doesn't reveal which emails
+    // are registered. Same error either way.
+    const valid = await this.passwords.verifyOrDecoy(
+      account?.passwordHash,
+      password,
+    );
+    if (!account || !valid) {
+      // Unknown emails count too, so a lock can't reveal which exist.
+      await this.throttle.recordFailure(email, now);
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    return this.signToken({ sub: user.id, email: user.email });
+    await this.throttle.reset(email);
+    return this.signToken({ sub: account.id, email: account.email });
   }
 
   private async signToken(payload: JwtPayload) {
