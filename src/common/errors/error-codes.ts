@@ -73,6 +73,7 @@ export const ErrorCode = {
   // Members
   MEMBER_HOLDS_OFFICE: 'MEMBER_HOLDS_OFFICE',
   MEMBER_NUMBER_TAKEN: 'MEMBER_NUMBER_TAKEN',
+  MEMBERSHIP_SOURCE_MISMATCH: 'MEMBERSHIP_SOURCE_MISMATCH',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

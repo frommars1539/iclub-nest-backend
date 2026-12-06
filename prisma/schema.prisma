@@ -90,15 +90,15 @@ enum CustodyEventType {
 }
 
 model Club {
-  id               String           @id @default(uuid())
+  id               String            @id @default(uuid())
   name             String
-  shortCode        String           @unique @map("short_code")
+  shortCode        String            @unique @map("short_code")
   purpose          String?
-  foundingDate     DateTime?        @map("founding_date") @db.Date
+  foundingDate     DateTime?         @map("founding_date") @db.Date
   institution      String?
   membershipSource MembershipSource? @map("membership_source") // null until the setup wizard's membership step is saved
-  setupStatus      String           @map("setup_status") // TODO: make an enum once the PRD values are known
-  currency         String           @default("KES")
+  setupStatus      String            @map("setup_status") // TODO: make an enum once the PRD values are known
+  currency         String            @default("KES")
 
   units          Unit[]
   members        Member[]
@@ -299,8 +299,9 @@ model ImportReport {
   clubId    String   @map("club_id")
   createdAt DateTime @default(now()) @map("created_at")
   expiresAt DateTime @map("expires_at") // BR-012.3: dry-run reports expire after 24 hours
-  status    String // TODO: make an enum once the PRD values are known
+  status    String // PENDING | COMMITTED | SUPERSEDED: my values, the PRD has none yet
   totalRows Int      @map("total_rows")
+  payload   Json // the checked rows and the report the user saw, so commit applies exactly that
 
   club Club @relation(fields: [clubId], references: [id])
 
@@ -611,7 +612,6 @@ model CustodyEvent {
   @@index([handoverId])
   @@map("custody_events")
 }
-
 
 /// NFR-015: failed sign-in attempts. key_hash is a SHA-256 of the normalised
 /// email, so no email address is stored here.

@@ -21,8 +21,17 @@ type Fn = (args: unknown) => Promise<unknown>;
 
 function build(
   scope: UnitScope,
-  opts: { unitFound?: boolean; createError?: unknown } = {},
+  opts: {
+    unitFound?: boolean;
+    createError?: unknown;
+    /** Defaults to APPROVED (officers add members). Pass null for "not chosen yet". */
+    membershipSource?: string | null;
+  } = {},
 ) {
+  const clubFindUnique = jest.fn<Fn>().mockResolvedValue({
+    membershipSource:
+      opts.membershipSource === undefined ? 'APPROVED' : opts.membershipSource,
+  });
   const unitFindFirst = jest
     .fn<Fn>()
     .mockResolvedValue(opts.unitFound === false ? null : { id: 'u1' });
@@ -48,6 +57,7 @@ function build(
   const findMany = jest.fn<Fn>().mockResolvedValue([]);
 
   const tx = {
+    club: { findUnique: clubFindUnique },
     unit: { findFirst: unitFindFirst },
     member: { create: memberCreate },
     memberEvent: { create: eventCreate },
@@ -68,6 +78,8 @@ function build(
   return {
     service,
     transaction,
+    clubFindUnique,
+    unitFindFirst,
     memberCreate,
     eventCreate,
     auditCreate,
@@ -190,6 +202,41 @@ describe('MembersService.create', () => {
     await expect(
       t.service.create({ ...actor, memberId: null }, dto),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
+
+  it("reads only the caller's own club for the membership source", async () => {
+    const t = build(CLUB_WIDE);
+    await t.service.create(actor, dto);
+    expect(t.clubFindUnique).toHaveBeenCalledWith({
+      where: { id: 'c1' },
+      select: { membershipSource: true },
+    });
+  });
+
+  it('refuses a club whose membership follows an imported roster', async () => {
+    const t = build(CLUB_WIDE, { membershipSource: 'DERIVED' });
+    await expect(t.service.create(actor, dto)).rejects.toMatchObject({
+      code: ErrorCode.MEMBERSHIP_SOURCE_MISMATCH,
+    });
+    expect(t.memberCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a club that has not chosen a membership source, or uses OPEN', async () => {
+    for (const membershipSource of [null, 'OPEN']) {
+      const t = build(CLUB_WIDE, { membershipSource });
+      await expect(t.service.create(actor, dto)).rejects.toMatchObject({
+        code: ErrorCode.MEMBERSHIP_SOURCE_MISMATCH,
+      });
+      expect(t.memberCreate).not.toHaveBeenCalled();
+    }
+  });
+
+  it('checks the membership source before looking the unit up', async () => {
+    const t = build(CLUB_WIDE, { membershipSource: 'DERIVED' });
+    await expect(
+      t.service.create(actor, { ...dto, unitId: 'u1' }),
+    ).rejects.toMatchObject({ code: ErrorCode.MEMBERSHIP_SOURCE_MISMATCH });
+    expect(t.unitFindFirst).not.toHaveBeenCalled();
   });
 });
 

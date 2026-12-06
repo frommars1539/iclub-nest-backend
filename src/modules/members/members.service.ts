@@ -5,6 +5,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../access/access.service';
 import { canActOnMember } from '../access/unit-scope.rules';
+import { toDbMembershipSource } from '../clubs/club-setup.rules';
 import type { CreateMemberDto } from './dto/create-member.dto';
 import { toMemberResponse } from './members.mapper';
 
@@ -26,6 +27,9 @@ const MEMBER_SELECT = {
 } as const;
 
 const EVENT_SELECT = { id: true, at: true, actor: true, text: true } as const;
+
+/** Only clubs whose members are added by officers may add one by hand (FR-011, AC-011.2). */
+const MANUAL_ADD_SOURCE = toDbMembershipSource('officer_added');
 
 const forbidden = (message: string) =>
   new DomainException(ErrorCode.FORBIDDEN, message, HttpStatus.FORBIDDEN);
@@ -57,7 +61,8 @@ export class MembersService {
 
   /**
    * Adds one member by hand. A unit officer may only add to their own unit;
-   * a member with no unit can be added only by a club-wide office.
+   * a member with no unit can be added only by a club-wide office. Refused
+   * unless the club's members are added by officers.
    */
   async create(actor: MemberActor, dto: CreateMemberDto, now = new Date()) {
     if (!actor.memberId || !actor.clubId) {
@@ -79,6 +84,20 @@ export class MembersService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        const club = await tx.club.findUnique({
+          where: { id: clubId },
+          select: { membershipSource: true },
+        });
+        if (club?.membershipSource !== MANUAL_ADD_SOURCE) {
+          throw new DomainException(
+            ErrorCode.MEMBERSHIP_SOURCE_MISMATCH,
+            club?.membershipSource === 'DERIVED'
+              ? "This club's membership follows an imported roster. Add members by importing a roster."
+              : 'This club does not add members by hand.',
+            HttpStatus.CONFLICT,
+          );
+        }
+
         if (unitId !== null) {
           const unit = await tx.unit.findFirst({
             where: { id: unitId, clubId, active: true },
