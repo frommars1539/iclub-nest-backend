@@ -17,6 +17,7 @@ import { InvitationsModule } from './modules/invitations/invitations.module';
 import { HandoversModule } from './modules/handovers/handovers.module';
 import { MembersModule } from './modules/members/members.module';
 import { LeadershipModule } from './modules/leadership/leadership.module';
+import { ActivitiesModule } from './modules/activities/activities.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { LeadershipModule } from './modules/leadership/leadership.module';
     HandoversModule,
     MembersModule,
     LeadershipModule,
+    ActivitiesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
