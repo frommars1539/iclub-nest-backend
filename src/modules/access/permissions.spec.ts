@@ -1,5 +1,17 @@
 import { PERMISSIONS, permissionsFor } from './permissions';
 
+const ALL_LEVELS = [
+  'administrator',
+  'coordinator',
+  'officeholder',
+  'treasurer',
+  'patron',
+  'viewer',
+];
+
+const levelsWith = (permission: (typeof PERMISSIONS)[number]) =>
+  ALL_LEVELS.filter((level) => permissionsFor([level]).includes(permission));
+
 describe('permissionsFor', () => {
   it('gives an administrator every permission', () => {
     expect(permissionsFor(['administrator']).sort()).toEqual(
@@ -16,28 +28,52 @@ describe('permissionsFor', () => {
     ]);
   });
 
-  it('lets every office read the roster; administrators and officeholders also change it', () => {
-    for (const level of [
-      'administrator',
-      'treasurer',
-      'officeholder',
-      'patron',
-    ]) {
-      expect(permissionsFor([level])).toContain('members.view');
-    }
-    for (const level of ['administrator', 'officeholder']) {
-      expect(permissionsFor([level])).toContain('members.manage');
-    }
-    for (const level of ['treasurer', 'patron']) {
-      expect(permissionsFor([level])).not.toContain('members.manage');
-    }
+  it('lets every level read the roster', () => {
+    expect(levelsWith('members.view')).toEqual(ALL_LEVELS);
   });
 
-  it('keeps roster import with the administrator only', () => {
-    expect(permissionsFor(['administrator'])).toContain('members.import');
-    for (const level of ['treasurer', 'officeholder', 'patron']) {
-      expect(permissionsFor([level])).not.toContain('members.import');
-    }
+  it('lets only the administrator, coordinator and officeholder change the roster', () => {
+    expect(levelsWith('members.manage')).toEqual([
+      'administrator',
+      'coordinator',
+      'officeholder',
+    ]);
+  });
+
+  it('lets only the administrator, coordinator and officeholder run activities and attendance', () => {
+    const expected = ['administrator', 'coordinator', 'officeholder'];
+    expect(levelsWith('activities.manage')).toEqual(expected);
+    expect(levelsWith('attendance.record')).toEqual(expected);
+    expect(levelsWith('records.manage')).toEqual(expected);
+  });
+
+  it('keeps roster import, club setup and leadership with the administrator only', () => {
+    expect(levelsWith('members.import')).toEqual(['administrator']);
+    expect(levelsWith('club.manage')).toEqual(['administrator']);
+    expect(levelsWith('leadership.manage')).toEqual(['administrator']);
+  });
+
+  it('lets only the administrator and treasurer post to the ledger', () => {
+    expect(levelsWith('finance.post')).toEqual(['administrator', 'treasurer']);
+  });
+
+  it('lets finances be read by the administrator, coordinator, treasurer and patron', () => {
+    expect(levelsWith('finance.view')).toEqual([
+      'administrator',
+      'coordinator',
+      'treasurer',
+      'patron',
+    ]);
+  });
+
+  it('gives a coordinator exactly the officeholder permissions plus finance.view', () => {
+    expect(permissionsFor(['coordinator']).sort()).toEqual(
+      [...permissionsFor(['officeholder']), 'finance.view'].sort(),
+    );
+  });
+
+  it('gives a viewer the roster and nothing else', () => {
+    expect(permissionsFor(['viewer'])).toEqual(['members.view']);
   });
 
   it('grants nothing for an unrecognised level (fail closed)', () => {

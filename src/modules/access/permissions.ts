@@ -16,22 +16,39 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 export const ACCESS_LEVELS = [
   'administrator',
-  'treasurer',
+  'coordinator',
   'officeholder',
+  'treasurer',
   'patron',
+  'viewer',
 ] as const;
 
 export type AccessLevel = (typeof ACCESS_LEVELS)[number];
 
 /**
  * PROVISIONAL: mirrors the frontend's src/lib/permissions.ts; the team must
- * approve it. Every office can read the roster (members.view); the
- * administrator and officeholders (secretary, unit leaders) can also change
- * it. Only the administrator can import a roster.
+ * approve it. Every office can read the roster (members.view).
+ *
+ * - administrator: everything.
+ * - coordinator: what an officeholder can do, plus reading finances. For
+ *   club-wide officers such as a Secretary. It cannot post to the ledger,
+ *   appoint leaders, import a roster or change club setup.
+ * - officeholder: runs the roster, activities, attendance and records. With a
+ *   unit on the position it acts only inside that unit (see unit-scope.rules).
+ * - treasurer: reads and posts finances.
+ * - patron: read-only, including finances.
+ * - viewer: reads the roster only (for example a publicity officer).
  */
 export const LEVEL_PERMISSIONS: Record<AccessLevel, readonly Permission[]> = {
   administrator: PERMISSIONS,
-  treasurer: ['members.view', 'finance.view', 'finance.post'],
+  coordinator: [
+    'members.view',
+    'members.manage',
+    'activities.manage',
+    'attendance.record',
+    'records.manage',
+    'finance.view',
+  ],
   officeholder: [
     'members.view',
     'members.manage',
@@ -39,7 +56,9 @@ export const LEVEL_PERMISSIONS: Record<AccessLevel, readonly Permission[]> = {
     'attendance.record',
     'records.manage',
   ],
+  treasurer: ['members.view', 'finance.view', 'finance.post'],
   patron: ['members.view', 'finance.view'],
+  viewer: ['members.view'],
 };
 
 const isAccessLevel = (value: string): value is AccessLevel =>
