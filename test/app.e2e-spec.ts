@@ -30,6 +30,10 @@ const accounts: Record<string, ReturnType<typeof account>> = {
   'acc-chair': account('acc-chair', { id: 'm-chair', clubId: CLUB }),
   'acc-admin': account('acc-admin', { id: 'm-admin', clubId: CLUB }),
   'acc-admin2': account('acc-admin2', { id: 'm-admin2', clubId: OTHER_CLUB }),
+  'acc-treasurer': account('acc-treasurer', {
+    id: 'm-treasurer',
+    clubId: CLUB,
+  }),
   'acc-none': account('acc-none', null),
 };
 
@@ -46,6 +50,9 @@ const heldByMember: Record<
   ],
   'm-admin2': [
     { position: { name: 'Administrator', accessLevel: 'administrator' } },
+  ],
+  'm-treasurer': [
+    { position: { name: 'Treasurer', accessLevel: 'treasurer' } },
   ],
 };
 
@@ -241,6 +248,9 @@ describe('App (e2e)', () => {
       ['get', '/api/v1/leadership'],
       ['post', '/api/v1/leadership/appoint'],
       ['post', '/api/v1/leadership/end'],
+      ['get', '/api/v1/attendance'],
+      ['post', '/api/v1/attendance/mark'],
+      ['get', '/api/v1/participation'],
     ];
 
     it.each(privateRoutes)(
@@ -376,6 +386,59 @@ describe('App (e2e)', () => {
         expect(prisma.appointment.updateMany).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('attendance', () => {
+    const ids = {
+      activityId: '625e4fd5-f9cd-41e9-a9b8-45d4acf76926',
+      memberId: '1f5b8bfc-3f3f-43e1-89e2-586fcdb538a5',
+    };
+
+    it('a Treasurer cannot mark attendance (403) and nothing is written', async () => {
+      const token = await tokenFor('acc-treasurer');
+      const { body } = await request(server)
+        .post('/api/v1/attendance/mark')
+        .auth(token, { type: 'bearer' })
+        .send({ ...ids, status: 'present' })
+        .expect(403);
+      expect(body.error.code).toBe('FORBIDDEN');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a status outside present, absent and excused', async () => {
+      const token = await tokenFor('acc-chair');
+      const { body } = await request(server)
+        .post('/api/v1/attendance/mark')
+        .auth(token, { type: 'bearer' })
+        .send({ ...ids, status: 'late' })
+        .expect(400);
+      expect(body.error.code).toBe('VALIDATION_FAILED');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a clubId smuggled into a mark', async () => {
+      const token = await tokenFor('acc-chair');
+      const { body } = await request(server)
+        .post('/api/v1/attendance/mark')
+        .auth(token, { type: 'bearer' })
+        .send({ ...ids, status: 'present', clubId: OTHER_CLUB })
+        .expect(400);
+      expect(JSON.stringify(body.error.details)).toContain(
+        'clubId should not exist',
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('GET /attendance needs an activityId that is a UUID', async () => {
+      const token = await tokenFor('acc-chair');
+      for (const query of ['', '?activityId=nope']) {
+        const { body } = await request(server)
+          .get(`/api/v1/attendance${query}`)
+          .auth(token, { type: 'bearer' })
+          .expect(400);
+        expect(body.error.code).toBe('VALIDATION_FAILED');
+      }
+    });
   });
 
   describe('tenant isolation (NFR-010)', () => {

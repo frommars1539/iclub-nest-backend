@@ -321,6 +321,7 @@ model Activity {
   location              String?
   status                ActivityStatus @default(SCHEDULED)
   cancelReason          String?        @map("cancel_reason")
+  attendanceClosedAt    DateTime?      @map("attendance_closed_at")
 
   club                Club             @relation(fields: [clubId], references: [id])
   unit                Unit?            @relation(fields: [unitId], references: [id])
