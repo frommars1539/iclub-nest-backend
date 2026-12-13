@@ -46,6 +46,25 @@ export interface TermDates {
 }
 
 /**
+ * The one definition of "an administrator who can act": ACTIVE, with a linked
+ * account (so they can sign in), holding an administrator-level office. The
+ * caller passes only offices open in a running term. Both the leadership
+ * guard and the roster import guard use this, so they cannot disagree.
+ */
+export function canActAsAdministrator(
+  appointment: Pick<
+    CurrentAppointment,
+    'memberStatus' | 'hasAccount' | 'accessLevel'
+  >,
+): boolean {
+  return (
+    appointment.memberStatus === 'ACTIVE' &&
+    appointment.hasAccount &&
+    levelGrants(appointment.accessLevel, 'club.manage')
+  );
+}
+
+/**
  * The term running today: start and end dates are both inclusive, and `today`
  * is Nairobi midnight as a UTC date (see nairobiMidnightUtc). Terms should not
  * overlap (AC-020.2); if they ever do, the latest start wins.
@@ -106,12 +125,7 @@ export function leavesNoAdministrator(
   current: readonly CurrentAppointment[],
   endingId: string,
 ): boolean {
-  const administrators = current.filter(
-    (a) =>
-      a.memberStatus === 'ACTIVE' &&
-      a.hasAccount &&
-      levelGrants(a.accessLevel, 'club.manage'),
-  );
+  const administrators = current.filter(canActAsAdministrator);
   if (!administrators.some((a) => a.id === endingId)) return false;
   return administrators.every((a) => a.id === endingId);
 }

@@ -5,7 +5,7 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { nairobiMidnightUtc } from '../../common/nairobi-date';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { levelGrants } from '../access/permissions';
+import { canActAsAdministrator } from '../leadership/leadership.rules';
 import { toDbMembershipSource } from '../clubs/club-setup.rules';
 import type { CommitImportDto } from './dto/commit-import.dto';
 import type { DryRunImportDto } from './dto/dry-run-import.dto';
@@ -412,6 +412,13 @@ export class RosterImportService {
    * members hold permissions, so nobody could undo it. Uses the same notion
    * of "current office" as AccessService.
    */
+  /**
+   * Officeholders depart like anyone else (FR-012 TC-012.3), but a commit that
+   * would leave the club with no administrator who can sign in is refused:
+   * only ACTIVE members hold permissions, so nobody could undo it. Uses the
+   * same notion of "current office" as AccessService and the same
+   * administrator rule as the leadership guard (canActAsAdministrator).
+   */
   private async assertAdministratorRemains(
     tx: Prisma.TransactionClient,
     clubId: string,
@@ -427,23 +434,27 @@ export class RosterImportService {
       },
       select: {
         memberId: true,
-        member: { select: { status: true } },
+        member: {
+          select: { status: true, account: { select: { id: true } } },
+        },
         position: { select: { accessLevel: true } },
       },
     });
 
     const leaving = new Set(departingIds);
-    const administrators = appointments.filter(
-      (a) =>
-        a.member.status === 'ACTIVE' &&
-        levelGrants(a.position.accessLevel, 'club.manage'),
+    const administrators = appointments.filter((a) =>
+      canActAsAdministrator({
+        memberStatus: a.member.status,
+        hasAccount: a.member.account !== null,
+        accessLevel: a.position.accessLevel,
+      }),
     );
     const remaining = administrators.filter((a) => !leaving.has(a.memberId));
 
     if (administrators.length > 0 && remaining.length === 0) {
       throw new DomainException(
         ErrorCode.MEMBER_HOLDS_OFFICE,
-        'This import would leave the club with no active administrator. Include the administrators in the roster, or add another administrator first.',
+        'This import would leave the club with no administrator who can sign in. Include the administrators in the roster, or add another administrator and invite them first.',
         HttpStatus.CONFLICT,
         {
           memberIds: [...new Set(administrators.map((a) => a.memberId))],

@@ -24,7 +24,7 @@ type StoredRow = {
 };
 type AppointmentRow = {
   memberId: string;
-  member: { status: string };
+  member: { status: string; account: { id: string } | null };
   position: { accessLevel: string };
 };
 
@@ -34,6 +34,20 @@ const REGISTER: RegisterRow[] = [
   { id: 'm2', memberNumber: 'CS/002', fullName: 'Brian', status: 'ACTIVE' },
 ];
 const UNITS = [{ id: 'u1', name: 'Year 1' }];
+
+/** A current appointment; the holder is ACTIVE with an account unless said otherwise. */
+const office = (
+  memberId: string,
+  accessLevel: string,
+  over: { status?: string; hasAccount?: boolean } = {},
+): AppointmentRow => ({
+  memberId,
+  member: {
+    status: over.status ?? 'ACTIVE',
+    account: over.hasAccount === false ? null : { id: `acc-${memberId}` },
+  },
+  position: { accessLevel },
+});
 
 const row = (
   rowNumber: number,
@@ -446,36 +460,48 @@ describe('RosterImportService.commit', () => {
   it('refuses a commit that would leave the club with no active administrator', async () => {
     const { tx, service } = setup();
     pending(tx);
-    tx.appointment.findMany.mockResolvedValue([
-      {
-        memberId: 'm2',
-        member: { status: 'ACTIVE' },
-        position: { accessLevel: 'administrator' },
-      },
-    ]);
+    tx.appointment.findMany.mockResolvedValue([office('m2', 'administrator')]);
 
     await expect(service.commit(actor, commitDto(), NOW)).rejects.toMatchObject(
-      {
-        code: ErrorCode.MEMBER_HOLDS_OFFICE,
-      },
+      { code: ErrorCode.MEMBER_HOLDS_OFFICE },
     );
     expect(tx.member.updateMany).not.toHaveBeenCalled();
   });
 
-  it('lets an administrator depart when another active administrator remains', async () => {
+  it('refuses when the only other administrator has no account and cannot sign in', async () => {
     const { tx, service } = setup();
     pending(tx);
     tx.appointment.findMany.mockResolvedValue([
-      {
-        memberId: 'm2',
-        member: { status: 'ACTIVE' },
-        position: { accessLevel: 'administrator' },
-      },
-      {
-        memberId: 'm0',
-        member: { status: 'ACTIVE' },
-        position: { accessLevel: 'administrator' },
-      },
+      office('m2', 'administrator'),
+      office('m0', 'administrator', { hasAccount: false }),
+    ]);
+
+    await expect(service.commit(actor, commitDto(), NOW)).rejects.toMatchObject(
+      { code: ErrorCode.MEMBER_HOLDS_OFFICE },
+    );
+    expect(tx.member.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the only other administrator is not active', async () => {
+    const { tx, service } = setup();
+    pending(tx);
+    tx.appointment.findMany.mockResolvedValue([
+      office('m2', 'administrator'),
+      office('m0', 'administrator', { status: 'INACTIVE' }),
+    ]);
+
+    await expect(service.commit(actor, commitDto(), NOW)).rejects.toMatchObject(
+      { code: ErrorCode.MEMBER_HOLDS_OFFICE },
+    );
+    expect(tx.member.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('lets an administrator depart when another administrator who can sign in remains', async () => {
+    const { tx, service } = setup();
+    pending(tx);
+    tx.appointment.findMany.mockResolvedValue([
+      office('m2', 'administrator'),
+      office('m0', 'administrator'),
     ]);
 
     await expect(service.commit(actor, commitDto(), NOW)).resolves.toEqual({
@@ -485,27 +511,30 @@ describe('RosterImportService.commit', () => {
     });
   });
 
-  it('lets an officeholder below administrator level depart', async () => {
+  it('lets an administrator with no account depart when one who can sign in remains', async () => {
     const { tx, service } = setup();
     pending(tx);
     tx.appointment.findMany.mockResolvedValue([
-      {
-        memberId: 'm2',
-        member: { status: 'ACTIVE' },
-        position: { accessLevel: 'officeholder' },
-      },
-      {
-        memberId: 'm0',
-        member: { status: 'ACTIVE' },
-        position: { accessLevel: 'administrator' },
-      },
+      office('m2', 'administrator', { hasAccount: false }),
+      office('m0', 'administrator'),
     ]);
 
     await expect(
       service.commit(actor, commitDto(), NOW),
-    ).resolves.toMatchObject({
-      departed: 1,
-    });
+    ).resolves.toMatchObject({ departed: 1 });
+  });
+
+  it('lets an officeholder below administrator level depart', async () => {
+    const { tx, service } = setup();
+    pending(tx);
+    tx.appointment.findMany.mockResolvedValue([
+      office('m2', 'officeholder'),
+      office('m0', 'administrator'),
+    ]);
+
+    await expect(
+      service.commit(actor, commitDto(), NOW),
+    ).resolves.toMatchObject({ departed: 1 });
   });
 
   it('maps a unique violation while adding members to IMPORT_REPORT_STALE', async () => {
